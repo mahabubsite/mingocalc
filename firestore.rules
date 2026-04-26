@@ -1,0 +1,46 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive Helpers
+    function isSignedIn() { return request.auth != null; }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    function isValidId(id) { 
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
+    }
+
+    function isValidHistory(data) {
+      return data.keys().hasAll(['problem', 'short', 'detailed', 'mode', 'timestamp']) &&
+             data.problem is string && data.problem.size() <= 5000 &&
+             data.short is string && data.short.size() <= 2000 &&
+             data.detailed is string && data.detailed.size() <= 10000 &&
+             data.mode is string && (data.mode == 'sketch' || data.mode == 'text') &&
+             // type is optional, if present must be string
+             (!('type' in data) || (data.type is string && data.type.size() <= 50));
+    }
+
+    // Calculator History Rules
+    match /artifacts/mingo/users/{userId}/calculator_history/{historyId} {
+      
+      // Allow read (get & list) if it's the user's own data
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      
+      // Allow create only if valid and correct user
+      allow create: if isSignedIn() 
+                    && request.auth.uid == userId
+                    && isValidHistory(incoming())
+                    && incoming().timestamp == request.time;
+      
+      // We do not need users to update or delete history right now
+      allow update, delete: if false;
+    }
+  }
+}
